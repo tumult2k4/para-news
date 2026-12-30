@@ -41,7 +41,7 @@ function render(s) {
 
   const result = s.lastRunAt ? `${fmtDateTime(s.lastRunAt)} · ${s.lastRunOk ? 'printed' : 'FAILED'}` : 'never';
   $('#last-run').textContent = rolling && s.startedAt ? `started ${fmtDateTime(s.startedAt)}` : result;
-  $('#last-error').hidden = rolling || s.lastRunOk !== false;
+  $('#last-error').hidden = rolling || !s.lastError; // also shown after a print that fell back to raw wire copy
   $('#last-error').textContent = s.lastError || '';
 
   if (!settingsDirty) {
@@ -51,8 +51,9 @@ function render(s) {
   $('#next-run').textContent = s.settings.autoGenerate ? `${fmtDateTime(s.nextRun)} (${s.timezone})` : 'Auto-print is off';
 
   $('#model').textContent = s.aiEnabled ? s.model : `${s.model} (AI switched off)`;
-  $('#api-key').textContent = s.hasApiKey ? 'Set' : 'Missing: articles print as raw wire copy';
-  $('#api-key').className = s.hasApiKey ? '' : 'bad';
+  const keyOk = s.hasApiKey && !s.aiRejectedKey;
+  $('#api-key').textContent = keyOk ? 'Set' : s.hasApiKey ? 'Rejected by Claude: replace ANTHROPIC_API_KEY' : 'Missing: articles print as raw wire copy';
+  $('#api-key').className = keyOk ? '' : 'bad';
   $('#sources').textContent = `${s.sources} sources enabled`;
   $('#storage').textContent = s.storage;
 

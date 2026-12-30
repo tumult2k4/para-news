@@ -59,6 +59,7 @@ async function callJson({ system, user, schema, effort }) {
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
       throw new AiUnavailableError(`Claude rejected the API key (${err.status})`);
     }
+    if (err.status === 402 || /credit balance/i.test(err.message)) throw new AiUnavailableError('The Claude account has no credit left');
     if (!(err instanceof Anthropic.APIError)) throw new AiUnavailableError('No Claude API key found; add ANTHROPIC_API_KEY to the .env file');
     throw err;
   }

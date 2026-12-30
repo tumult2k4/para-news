@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,9 +43,37 @@ export const config = {
         database: process.env.DB_NAME,
       }
     : null,
-  dataDir: path.join(ROOT, 'data'),
-  editionsDir: path.join(ROOT, 'data', 'editions'),
+  // Traffic log and honeypot behind /paraworld.
+  traffic: {
+    enabled: (process.env.TRAFFIC || 'on').toLowerCase() !== 'off',
+    // Machines are kept longer than people. After these many days rows are deleted.
+    botDays: int(process.env.TRAFFIC_BOT_DAYS, 180),
+    humanDays: int(process.env.TRAFFIC_HUMAN_DAYS, 30),
+    ipDays: int(process.env.TRAFFIC_IP_DAYS, 30), // then even a machine's address is erased; network and place stay
+    maxRows: int(process.env.TRAFFIC_MAX_ROWS, 1_500_000),
+    maxMb: int(process.env.TRAFFIC_MAX_MB, 900), // Hostinger blocks writes to a database that outgrows its plan
+    // Optional: a database of its own, so the log can never get in the newspaper's way.
+    db: process.env.DB_HOST
+      ? {
+          host: process.env.DB_HOST,
+          port: int(process.env.DB_PORT, 3306),
+          user: process.env.TRAFFIC_DB_USER || process.env.DB_USER,
+          password: process.env.TRAFFIC_DB_PASSWORD || process.env.DB_PASSWORD,
+          database: process.env.TRAFFIC_DB_NAME || process.env.DB_NAME,
+        }
+      : null,
+    // Read the visitor's address from the proxy headers. Off only when nothing sits in front of the app.
+    behindProxy: process.env.BEHIND_PROXY ? process.env.BEHIND_PROXY === 'true' : Boolean(process.env.DB_HOST),
+  },
+  dataDir: path.resolve(ROOT, process.env.DATA_DIR || 'data'),
+  editionsDir: path.resolve(ROOT, process.env.DATA_DIR || 'data', 'editions'),
 };
+
+/** Short fingerprint of the API key in use, to notice when it has been replaced. Not reversible. */
+export function apiKeyId() {
+  const key = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN;
+  return key ? createHash('sha256').update(key).digest('hex').slice(0, 10) : null;
+}
 
 export function loadSources({ includeDisabled = false } = {}) {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'sources.json'), 'utf8'));

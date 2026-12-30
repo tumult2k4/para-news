@@ -6,11 +6,13 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "dev": "node scripts/dev.js",
     "scrape": "node scripts/scrape.js",
     "scrape:force": "node scripts/scrape.js --force",
     "scrape:dry": "node scripts/scrape.js --dry-run",
     "check-sources": "node scripts/check-sources.js",
-    "db:setup": "node scripts/db-setup.js"
+    "db:setup": "node scripts/db-setup.js",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20.19"
@@ -25,5 +27,9 @@
     "fast-xml-parser": "^5.11.2",
     "mysql2": "^3.24.5",
     "node-cron": "^4.6.0"
+  },
+  "optionalDependencies": {
+    "@ip-location-db/asn-mmdb": "^2.3.2026061719",
+    "@ip-location-db/dbip-city-mmdb": "^2.3.2026060513"
   }
 }

@@ -47,6 +47,7 @@ Every page is rendered on the server as complete HTML, so search engines, social
 | `/archive` | Every story ever printed, searchable and filterable by strangeness, section, source and month, with the back issues alongside (filtered views are `noindex`) |
 | `/about` | How the paper is made, its editorial standards and its correspondents |
 | `/sitemap.xml`, `/news-sitemap.xml`, `/feed.xml`, `/robots.txt` | For search engines and feed readers |
+| `/index.md`, `/2026/10/12/headline-slug.md`, `/llms.txt`, `/agents`, `/mcp` | For AI assistants and agents |
 
 Every page has its own title, description, canonical URL, Open Graph and Twitter tags, and schema.org data: `NewsArticle` (with `isBasedOn` pointing at the original post), `BreadcrumbList`, `CollectionPage`, and `NewsMediaOrganization`. Old addresses (`/?date=…`, `/index.html`, `www.`) redirect permanently. Unknown pages return a real 404. `/admin` and `/api` carry `noindex`. Set `SITE_URL` so canonical URLs and sitemaps always use the right address.
 
@@ -56,11 +57,48 @@ After deploying, add the site to [Google Search Console](https://search.google.c
 
 The Press Room lives at **`/admin`**. Nothing on the public paper links to it, and search engines are told not to index it. Sign in with `ADMIN_PASSWORD` from `.env`; the admin page is disabled if that variable is empty. From there you can:
 
-- **Print a New Edition Now.** Scrapes every source and has Claude write a fresh edition. If today's edition already exists, it is replaced.
+- **Print a New Edition Now.** Scrapes every source and has Claude write a fresh edition. If today's edition already exists, it is replaced, unless Claude can't be reached or has no credit left: a good edition is never swapped for raw wire copy.
 - **Daily Auto-Print.** Switch the automatic daily edition on or off and choose its time. The change applies immediately and is saved in `data/settings.json`.
 - Watch the **press log** live while an edition prints, and browse back issues with their cost.
 
-Sessions last 12 hours and end when the server restarts. After 5 wrong passwords, sign-in is locked for 15 minutes.
+Sessions last 12 hours, survive restarts and end early if `ADMIN_PASSWORD` changes. **Sign out** ends the session in every browser. After 5 wrong passwords from one network, it has to wait 15 minutes; when many networks guess at once, those that have never signed in are answered one by one. The same sign-in opens `/paraworld`.
+
+## Paraworld: who really reads this paper
+
+**`/paraworld`** shows every visit to the site, live and from past days, with a world map, and sorts the visitors into species: AI crawlers, AI assistants answering somebody's question, autonomous agents, search engines, small tools, attackers, machines in disguise, the unexplained, and people. It uses the admin password, is `noindex`, and is linked only from `/admin`.
+
+| Tab | What it answers |
+|---|---|
+| Overview | Who came, when and from where; replay of the period on the map |
+| Live | The last hour, each request as it arrives |
+| Honeypot | Which bait was taken, how deep the maze was explored, who obeyed a written instruction |
+| Bots | Every name that was given, whether it was proven, what each species can do, swarms with identical headers |
+| Pages, Origins | What is read (and what AI assistants are asked about), countries, networks, addresses |
+| Visitors, Requests | A file per machine with every step, and the raw log, with CSV and JSON export |
+| System | Size and health of the log, and how the server sees you right now |
+
+Every figure can be filtered by period, species, country, network, name, page or free text, and the address bar always holds the current view.
+
+### How a visitor is identified
+
+A name in a user agent proves nothing. [src/traffic/species.js](src/traffic/species.js) knows 239 bots ([bots.json](src/traffic/bots.json)); where the operator publishes address lists, host names or signing keys (Web Bot Auth), the claim is checked and marked *verified*, *signed*, *unproven* or *forged*. Browsers are judged by contradictions in their headers, by their network, and by whether they load images, run scripts and move like a person. People are counted strictly, so some real readers end up as "unexplained".
+
+### The honeypot
+
+Readers never see, hear or tab into any of it, and nothing in it is dangerous to a visitor:
+
+- hidden links into a small, finite maze of index pages (`/wire/…`), and a page that only `robots.txt` mentions (`/vault/`), where `robots.txt` forbids both
+- a hidden letter form, and a tracking pixel that shows who loads images
+- `/llms.txt`, Markdown versions of the articles, a desk for agents (`/agents`) and a read-only MCP server (`/mcp`), all of them real and working
+- well-known attack addresses (`/.env`, `/wp-login.php`, …), which answer 404 and are recorded
+
+It only observes. There are no hidden instructions for AI models, nothing asks for data about a user, and agents can leave only preset words. Form contents, passwords and prompts are never stored.
+
+### What is stored about people
+
+Visits that may come from a person are kept with a shortened address, the country and the name of the referring site. The city is left out, and once somebody is recognized as a person, so are search terms in an address and the exact headers. Visitor ids change every day, so nobody can be followed from one day to the next, and browsers that send Do Not Track or Global Privacy Control skip the page's own measurements. Only headers that describe the browser are kept with their value; of all others, just the name. Rows about people are deleted after 30 days, machines after 180, and machines' full addresses after 30. Your own visits are left out while you are signed in. A site with real readers should mention the log in its privacy notice.
+
+Requests refused by the host or its CDN (Hostinger limits some AI crawlers with 429) never reach the app and are missing here. Places come from the free [DB-IP](https://db-ip.com) Lite database (CC BY 4.0), installed with npm; to refresh it, run `npm update`.
 
 ## Deploying on Hostinger
 
@@ -83,6 +121,8 @@ To avoid this, give the app a MySQL or MariaDB database:
 2. Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` in the app's environment variables on Hostinger, and in your local `.env`. On the server itself, `DB_HOST` is usually `localhost`.
 3. Run `npm run db:setup` once. It creates the tables (all prefixed `pn_`) and imports the editions in `data/`. Running it from your own PC needs **Databases → Remote MySQL** access for your IP, and the remote host name that hPanel shows.
 
+The traffic log of `/paraworld` creates its own tables in the same database on first use. It takes at most 20 MB an hour and 60 MB a day, however hard somebody knocks, and trims itself to `TRAFFIC_MAX_MB`. A separate database (`TRAFFIC_DB_NAME`, `TRAFFIC_DB_USER`, `TRAFFIC_DB_PASSWORD`, same host) is safer: Hostinger blocks writes to a database that outgrows its plan, and then the newspaper couldn't be saved either.
+
 From then on the archive lives in the database: back issues load instantly after a redeploy, and a restart only prints if there is genuinely no edition for today yet. The admin page shows which archive is in use under **Archive**.
 
 ## Scheduling
@@ -103,6 +143,8 @@ The two methods can run side by side. A lock file stops them from printing at th
 | Command | What it does |
 |---|---|
 | `npm start` | Web server + daily scheduler |
+| `npm run dev` | The same site for trying things out: files in `data/` instead of the database, never prints |
+| `npm test` | Tests for addresses, signatures, the traffic log, the honeypot and `/paraworld` |
 | `npm run scrape` | Print today's edition now (skips if it exists) |
 | `npm run scrape:force` | Reprint today's edition |
 | `npm run scrape:dry` | Fetch every source and list today's candidates; nothing is saved and no AI is used |
@@ -124,6 +166,13 @@ The two methods can run side by side. A lock file stops them from printing at th
 | `SITE_URL` | from the request | Public address for canonical URLs, sitemaps and feeds, e.g. `https://paranormaldaily.com` |
 | `PAPER_NAME` | `Paranormal Daily` | Masthead |
 | `AI_MODE` | `on` | `off` forces raw wire copy |
+| `TRAFFIC` | `on` | `off` stops the traffic log (the honeypot pages stay, unrecorded) |
+| `TRAFFIC_BOT_DAYS` / `TRAFFIC_HUMAN_DAYS` / `TRAFFIC_IP_DAYS` | `180` / `30` / `30` | Days to keep machines, possible people, and machines' full addresses |
+| `TRAFFIC_MAX_MB` / `TRAFFIC_MAX_ROWS` | `900` / `1500000` | Size limit; the oldest rows go first |
+| `TRAFFIC_DB_NAME` `TRAFFIC_DB_USER` `TRAFFIC_DB_PASSWORD` | the `DB_…` values | A separate database for the log |
+| `BEHIND_PROXY` | `true` with `DB_HOST` | Read the visitor's address from the proxy's headers. Set `false` if nothing sits in front of the app |
+| `DATA_DIR` | `data` | Folder for local files |
+| `NO_PRINTING` | `false` | `true` switches the scheduler off |
 
 **Cost:** an edition with Sonnet 5.5 makes about 20 calls, takes about a minute and costs roughly $0.25 (about $8 a month). The page footer and `/admin` show the estimated cost of each edition.
 
@@ -174,9 +223,14 @@ src/render.js         server-side HTML templates and structured data
 src/feeds.js          robots.txt, sitemaps and the RSS feed
 src/site.js           URL scheme, section slugs and descriptions
 src/archive.js        in-memory index of every article (archive search, section pages, sitemaps, feed)
-src/admin.js          /admin sign-in, sessions and admin API
+src/admin.js          admin API
+src/session.js        sign-in shared by /admin and /paraworld
+src/markdown.js       Markdown versions of the pages, llms.txt
+src/traffic/          recorder, bot identification, honeypot, MCP server and the /paraworld API
 src/settings.js       auto-print settings (data/settings.json)
 public/               stylesheet, small browser script, icons and social image
 admin/                the Press Room (admin) page
+paraworld/            the traffic analysis page
+test/                 tests (npm test)
 data/                 local archive when no database is set (git-ignored)
 ```

@@ -103,7 +103,7 @@ const GA_TAG = raw(`<!-- Google tag (gtag.js) -->
 const ROBOTS_INDEX = 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
 const ROBOTS_NOINDEX = 'noindex, follow';
 
-function layout({ ctx, path, title, description, image, type = 'website', noindex = false, article, jsonld, header, main }) {
+function layout({ ctx, path, title, description, image, type = 'website', noindex = false, article, jsonld, header, main, markdown = null }) {
   const url = ctx.origin + path;
   const img = safeUrl(image) || `${ctx.origin}${ASSETS.ogImage}`;
   return html`<!doctype html>
@@ -138,6 +138,8 @@ function layout({ ctx, path, title, description, image, type = 'website', noinde
   <link rel="icon" href="${ASSETS.favicon32}" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="${ASSETS.touchIcon}">
   <link rel="alternate" type="application/rss+xml" title="${SITE.name}" href="${ctx.origin}/feed.xml">
+  ${markdown ? html`<link rel="alternate" type="text/markdown" href="${markdown}">` : ''}
+  <link rel="describedby" type="text/plain" href="/llms.txt">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=UnifrakturMaguntia&family=Playfair+Display:ital,wght@0,600;0,800;0,900;1,500&family=Libre+Caslon+Text:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
@@ -145,7 +147,7 @@ function layout({ ctx, path, title, description, image, type = 'website', noinde
   <script>try{var t=localStorage.getItem('paranews-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
   ${jsonld ? jsonLd(jsonld) : ''}
 </head>
-<body>
+<body${ctx.pageToken ? html` data-page="${ctx.pageToken}"` : ''}>
   <div class="paper">
     ${header}
     <main id="main">
@@ -153,6 +155,7 @@ ${main}
     </main>
     ${footer(ctx)}
   </div>
+  ${ctx.bait || ''}
   <script src="${ASSETS.js}" defer></script>
 </body>
 </html>
@@ -409,6 +412,7 @@ export function frontPage(ctx, edition) {
   return layout({
     ctx,
     path: '/',
+    markdown: '/index.md',
     title: SITE.homeTitle,
     description: clip(`Today in ${SITE.name}: ${lead.headline}. ${SITE.description}`),
     image: lead.image,
@@ -428,6 +432,7 @@ export function editionPage(ctx, edition) {
   return layout({
     ctx,
     path: edition.path,
+    markdown: `${edition.path}index.md`,
     title,
     description,
     image: lead.image,
@@ -452,6 +457,7 @@ export function articlePage(ctx, edition, a) {
   return layout({
     ctx,
     path: a.path,
+    markdown: `${a.path}.md`,
     title: `${a.headline} | ${SITE.name}`,
     description: clip(a.deck || a.paragraphs[0] || a.headline),
     image: a.image,

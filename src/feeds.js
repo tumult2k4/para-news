@@ -11,6 +11,10 @@ export function robotsTxt(origin) {
   return `User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /letters/
+Disallow: /signal/
+Disallow: /vault/
+Disallow: /wire/
 
 Sitemap: ${origin}/sitemap.xml
 Sitemap: ${origin}/news-sitemap.xml

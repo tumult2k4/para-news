@@ -5,10 +5,15 @@ import { SECTIONS, prepareEdition, editionPath, sectionBySlug, sectionPath, site
 import { frontPage, editionPage, articlePage, sectionPage, archivePage, archiveUrl, aboutPage, notFoundPage, emptyPage } from './render.js';
 import { robotsTxt, sitemapXml, newsSitemapXml, rssXml } from './feeds.js';
 import { articleIndex, filterArticles, facets, SORTS } from './archive.js';
+import { articleMarkdown, editionMarkdown, llmsTxt } from './markdown.js';
+import { wantsMarkdown } from './traffic/species.js';
+import { token } from './traffic/tracker.js';
+import { bait, caught, pageToken } from './traffic/traps.js';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const HTML_CACHE = 'public, max-age=300, stale-while-revalidate=600';
-const FEED_CACHE = 'public, max-age=900';
+// Private, so Hostinger's CDN keeps no copies: a page served from its cache never reaches this app, and the
+// visit would be missing from the traffic log. Every page also carries its own marks for the honeypot.
+const FRESH = 'private, no-store';
 const ARCHIVE_PAGE_SIZE = 25;
 
 // The store caches raw editions, so memoizing on the object keeps slugs computed once per load.
@@ -20,17 +25,50 @@ async function getEdition(date) {
   return prepared.get(raw);
 }
 
-async function context(req) {
+export async function context(req) {
   const editions = await listEditions();
-  return { origin: siteOrigin(req), editions, latest: editions[0] ? await getEdition(editions[0].date) : null };
+  return {
+    origin: siteOrigin(req),
+    editions,
+    latest: editions[0] ? await getEdition(editions[0].date) : null,
+    bait: bait(req.hit),
+    pageToken: pageToken(req.hit),
+  };
 }
+
+/** Look up a published story by its path. */
+async function findStory(path) {
+  const m = /^\/(\d{4})\/(\d{2})\/(\d{2})\/([a-z0-9-]+)$/.exec(path);
+  const edition = m && (await getEdition(`${m[1]}-${m[2]}-${m[3]}`));
+  const found = edition && (edition.articles.find((a) => a.slug === m[4]) || edition.retired.find((a) => a.slug === m[4]));
+  if (!found) return null;
+  // Printed again under a new headline: the current version counts.
+  return { edition, article: edition.articles.find((a) => a.original.url === found.original.url) || found };
+}
+
+/** What the MCP server may see: published stories, nothing else. */
+export const paper = {
+  origin: siteOrigin,
+  latest: async () => {
+    const [first] = await listEditions();
+    return first ? getEdition(first.date) : null;
+  },
+  find: findStory,
+  search: async (filters) => filterArticles(await articleIndex(), filters),
+};
 
 function sendHtml(res, page, status = 200) {
-  res.status(status).set('Cache-Control', status === 200 ? HTML_CACHE : 'no-store').type('html').send(String(page));
+  res.status(status).set('Cache-Control', FRESH).type('html').send(String(page));
 }
 
+function sendMarkdown(res, text, canonical) {
+  // The canonical link alone: adding noindex on top would send search engines two different messages.
+  res.set({ 'Cache-Control': FRESH, Link: `<${canonical}>; rel="canonical"` }).type('text/markdown').send(text);
+}
+const deskUrl = (req, name) => `${siteOrigin(req)}/agents/${token(req.hit, name)}`;
+
 function sendXml(res, body, type = 'application/xml') {
-  res.set('Cache-Control', FEED_CACHE).type(type).send(body);
+  res.set('Cache-Control', FRESH).type(type).send(body);
 }
 
 /** Validate archive query parameters; anything unrecognized is simply ignored. */
@@ -54,15 +92,46 @@ function parseArchiveQuery(query) {
 export function createSiteRouter() {
   const router = express.Router({ strict: true });
 
+  // Redirects and errors too: the CDN would otherwise remember them.
+  router.use((req, res, next) => {
+    res.set('Cache-Control', FRESH);
+    next();
+  });
+
   router.get('/', async (req, res) => {
     // Old client-side URLs: /?date=2026-10-08
     if (DATE_RE.test(String(req.query.date || ''))) return res.redirect(301, editionPath(req.query.date));
     const ctx = await context(req);
     if (!ctx.latest) return sendHtml(res.set('Retry-After', '600'), emptyPage(ctx), 503);
+    res.vary('Accept');
+    if (wantsMarkdown(req.headers.accept)) return sendMarkdown(res, editionMarkdown(ctx.origin, ctx.latest, deskUrl(req, 'm')), `${ctx.origin}/`);
     sendHtml(res, frontPage(ctx, ctx.latest));
   });
 
   router.get('/index.html', (req, res) => res.redirect(301, '/'));
+
+  // The same pages as Markdown: /index.md, /2026/10/12/index.md, /2026/10/12/some-headline-slug.md
+  router.get('/index.md', async (req, res, next) => {
+    const { origin, latest } = await context(req);
+    if (!latest) return next();
+    sendMarkdown(res, editionMarkdown(origin, latest, deskUrl(req, 'm')), `${origin}/`);
+  });
+  router.get(/^(\/(\d{4})\/(\d{2})\/(\d{2}))\/([a-z0-9-]+)\.md$/, async (req, res, next) => {
+    const origin = siteOrigin(req);
+    if (req.params[4] === 'index') {
+      const edition = await getEdition(`${req.params[1]}-${req.params[2]}-${req.params[3]}`);
+      return edition ? sendMarkdown(res, editionMarkdown(origin, edition, deskUrl(req, 'm')), origin + edition.path) : next();
+    }
+    const story = await findStory(`${req.params[0]}/${req.params[4]}`);
+    if (!story) return next();
+    if (story.article.slug !== req.params[4]) return res.redirect(301, `${story.article.path}.md`);
+    sendMarkdown(res, articleMarkdown(origin, story.edition, story.article, deskUrl(req, 'm')), origin + story.article.path);
+  });
+  router.get(['/llms.txt', '/llms-full.txt'], async (req, res) => {
+    caught(req, 'llms.txt', { bait: 'llms.txt' });
+    const origin = siteOrigin(req);
+    res.set('Cache-Control', FRESH).type('text/plain').send(llmsTxt(origin, await listEditions(), deskUrl(req, 't')));
+  });
 
   // Editions: /2026/10/12/  and articles: /2026/10/12/some-headline-slug
   // Groups: year, month, day, slash after the day, article slug, trailing slash.
@@ -74,9 +143,17 @@ export function createSiteRouter() {
     const ctx = await context(req);
     const edition = await getEdition(date);
     if (!edition) return next();
-    if (!slug) return sendHtml(res, editionPage(ctx, edition));
-    const article = edition.articles.find((a) => a.slug === slug);
-    if (!article) return next();
+    res.vary('Accept');
+    const markdown = wantsMarkdown(req.headers.accept);
+    if (!slug) return markdown ? sendMarkdown(res, editionMarkdown(ctx.origin, edition, deskUrl(req, 'm')), ctx.origin + edition.path) : sendHtml(res, editionPage(ctx, edition));
+    let article = edition.articles.find((a) => a.slug === slug);
+    if (!article) {
+      article = edition.retired.find((a) => a.slug === slug);
+      if (!article) return next();
+      const current = edition.articles.find((a) => a.original.url === article.original.url);
+      if (current) return res.redirect(301, current.path); // same story, new headline
+    }
+    if (markdown) return sendMarkdown(res, articleMarkdown(ctx.origin, edition, article, deskUrl(req, 'm')), ctx.origin + article.path);
     sendHtml(res, articlePage(ctx, edition, article));
   });
 
@@ -104,7 +181,7 @@ export function createSiteRouter() {
   });
   router.get('/about', async (req, res) => sendHtml(res, aboutPage(await context(req))));
 
-  router.get('/robots.txt', (req, res) => res.set('Cache-Control', FEED_CACHE).type('text/plain').send(robotsTxt(siteOrigin(req))));
+  router.get('/robots.txt', (req, res) => res.type('text/plain').send(robotsTxt(siteOrigin(req))));
 
   router.get('/sitemap.xml', async (req, res) => {
     sendXml(res, sitemapXml(siteOrigin(req), await listEditions(), await articleIndex()));
@@ -119,7 +196,7 @@ export function createSiteRouter() {
 
 /** Last stop for GET requests: a real 404 page (with a 404 status, so it never gets indexed). */
 export async function notFound(req, res) {
-  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).end();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).set('Cache-Control', FRESH).end();
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found.' });
   sendHtml(res, notFoundPage(await context(req)), 404);
 }

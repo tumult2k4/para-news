@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Paraworld | Paranormal Daily</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="theme.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=UnifrakturMaguntia&family=Playfair+Display:ital,wght@0,600;0,800;0,900;1,500&family=Libre+Caslon+Text:ital,wght@0,400;0,700;1,400&family=Libre+Franklin:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="paraworld.css">
+</head>
+<body>
+  <header class="w top">
+    <a class="name" href="/">Paranormal Daily</a>
+    <p class="strap"><span>Paraworld, sightings of non-human intelligence</span>
+      <span class="tools"><button type="button" id="theme">Light or dark</button><a href="/admin">Newsroom</a><button type="button" id="signout" hidden>Sign out</button></span></p>
+  </header>
+
+  <main id="gate" class="w gate" hidden>
+    <h1>The reading room is closed to visitors</h1>
+    <p>Sign in with the newsroom password to see who has been haunting this newspaper.</p>
+    <form id="login">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit" class="solid">Open the door</button>
+      <p id="login-error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="desk" hidden>
+    <div class="bar-holder">
+      <nav class="w tabs" aria-label="Views" id="tabs"></nav>
+      <div class="w filters" id="filters" role="group" aria-label="Filters"></div>
+      <div class="w chips" id="chips"></div>
+    </div>
+    <div class="w lead" id="lead"></div>
+    <section class="map-band" id="map-band" aria-label="Map of sightings">
+      <div class="w">
+        <div class="map-head"><p id="map-caption" aria-live="polite"></p><div id="map-legend"></div></div>
+        <div id="map"></div>
+        <div class="replay" id="replay">
+          <button type="button" id="play" class="solid">Replay</button>
+          <input id="moment" type="range" min="0" max="1" value="1" aria-label="Moment in the period">
+          <output id="when" for="moment"></output>
+        </div>
+      </div>
+    </section>
+    <main class="w" id="view" tabindex="-1"></main>
+    <footer class="foot"><div class="w" id="foot"></div></footer>
+  </div>
+
+  <dialog id="file" aria-labelledby="file-title"></dialog>
+  <div id="tip" role="tooltip" hidden></div>
+  <noscript><p class="w">This page needs JavaScript.</p></noscript>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

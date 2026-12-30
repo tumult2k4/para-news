@@ -2,12 +2,17 @@ import express from 'express';
 import compression from 'compression';
 import cron from 'node-cron';
 import path from 'node:path';
-import { config, ROOT } from './config.js';
+import { config, ROOT, apiKeyId } from './config.js';
 import { runEdition } from './pipeline.js';
-import { describe, listEditions, loadEdition } from './store.js';
+import { describe, listEditions, loadEdition, loadStatus } from './store.js';
 import { getSettings, timeToCron } from './settings.js';
 import { createAdminRouter } from './admin.js';
-import { createSiteRouter, notFound } from './web.js';
+import { createSiteRouter, notFound, context, paper } from './web.js';
+import { ensureSecret } from './secret.js';
+import { startTracker, track } from './traffic/tracker.js';
+import { createTrapRouter, probes } from './traffic/traps.js';
+import { createMcpRouter } from './traffic/mcp.js';
+import { createParaworldRouter } from './traffic/paraworld.js';
 import { localDate, log } from './util.js';
 
 // ---------------------------------------------------------------- Daily scheduler
@@ -17,6 +22,7 @@ const scheduler = {
   nextRun: () => task?.getNextRun() ?? null,
   /** (Re)create the daily job from the current settings. */
   async apply() {
+    if (process.env.NO_PRINTING === 'true') return log('Automatic printing is disabled for this process.');
     const { autoGenerate, printTime } = await getSettings();
     task?.destroy();
     task = null;
@@ -38,7 +44,9 @@ const scheduler = {
 const app = express();
 app.disable('x-powered-by');
 // Behind Hostinger's proxy: honor X-Forwarded-Proto so derived URLs are https (SITE_URL overrides this).
-app.set('trust proxy', true);
+// One hop only: earlier X-Forwarded-For entries are whatever the client typed.
+app.set('trust proxy', 1);
+app.use(track);
 app.use(compression());
 
 // One canonical host: www.example.com -> example.com
@@ -50,7 +58,10 @@ app.use((req, res, next) => {
 });
 
 app.use('/admin', createAdminRouter(scheduler));
+app.use('/paraworld', createParaworldRouter());
 app.use(express.static(path.join(ROOT, 'public'), { index: false, maxAge: '1d' }));
+app.use(createTrapRouter(context));
+app.use(createMcpRouter(paper));
 app.use(createSiteRouter());
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,6 +84,7 @@ app.get('/api/editions/:date', async (req, res) => {
   res.json(edition);
 });
 
+app.use(probes());
 app.use(notFound);
 
 // Express 5 routes rejected promises here, e.g. when the database is unreachable.
@@ -100,6 +112,13 @@ async function startup() {
     log('No edition for today yet; printing one now.');
     runEdition().catch(() => {});
   } else if (!today.ai?.used && hasKey) {
+    // The host restarts the app many times a day. Don't scrape and retry each time with a key Claude just rejected.
+    const status = await loadStatus();
+    const hours = (Date.now() - Date.parse(status.lastRunAt)) / 3600e3;
+    if (status.lastRunOk === false && hours < 1 && status.lastRunKey === apiKeyId()) return log("Today's edition is raw wire copy and the last attempt failed less than an hour ago; not reprinting yet.");
+    if (status.aiRejectedKey === apiKeyId() && hours < 6) {
+      return log("Today's edition is raw wire copy and Claude rejected this API key recently; not reprinting.");
+    }
     log("Today's edition is raw wire copy and an API key is now set; reprinting with Claude.");
     runEdition({ force: true }).catch(() => {});
   } else {
@@ -107,8 +126,9 @@ async function startup() {
   }
 }
 
-app.listen(config.port, () => {
+export const server = app.listen(config.port, () => {
   log(`${config.paperName} is on the newsstand at http://localhost:${config.port}`);
   if (!config.adminPassword) log('Admin page disabled: set ADMIN_PASSWORD in .env to enable /admin.');
+  ensureSecret().then(startTracker);
   startup().catch((err) => log(`Startup check failed (${err.message}). Is the database reachable? Auto-print is NOT scheduled.`));
 });

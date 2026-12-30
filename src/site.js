@@ -102,5 +102,7 @@ export function prepareEdition(edition) {
     used.add(slug);
     return { ...a, slug, path: articlePath(edition.date, slug) };
   });
-  return { ...edition, articles, path: editionPath(edition.date) };
+  // Stories dropped by a same-day reprint: reachable at their old address, listed nowhere.
+  const retired = (edition.retired || []).filter((a) => a.slug && !used.has(a.slug) && used.add(a.slug)).map((a) => ({ ...a, path: articlePath(edition.date, a.slug) }));
+  return { ...edition, articles, retired, path: editionPath(edition.date) };
 }

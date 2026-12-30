@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { config, loadSources } from './config.js';
+import { config, loadSources, apiKeyId } from './config.js';
+import { prepareEdition } from './site.js';
 import { fetchers, fetchFourchanThread } from './fetchers.js';
 import { extractArticle } from './extract.js';
 import { editEdition, writeArticle, usage, AiUnavailableError } from './ai.js';
@@ -148,7 +149,8 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
   const started = Date.now();
   if (!dryRun) await saveStatus({ running: true, startedAt: new Date().toISOString() });
   usage.reset();
-  let aiOn = config.aiEnabled && !noAi;
+  const wantAi = config.aiEnabled && !noAi;
+  let aiOn = wantAi;
   const notes = [];
 
   try {
@@ -181,9 +183,18 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
     } else {
       notes.push('AI is switched off. Printed as raw wire copy.');
     }
+    // A reprint without a working writer would swap today's paper for a worse one and break every link to it.
+    const previous = await loadEdition(date);
+    const keepPrevious = async (reason) => {
+      await saveStatus({ running: false, lastRunAt: new Date().toISOString(), lastRunOk: false, lastError: `${reason}. Kept the edition already printed for ${date}.`, aiRejectedKey: aiOn ? null : apiKeyId(), lastRunKey: apiKeyId() });
+      log(`${reason}. Kept the existing edition for ${date}.`);
+      return previous;
+    };
+    if (previous && wantAi && !aiOn) return await keepPrevious(notes.at(-1).split('. ')[0]);
     plan ||= heuristicEdit(candidates, sections);
 
     // Writers: work through picks (alternates included) until the paper is full.
+    let writerProblem = null;
     const kept = [];
     const queue = [...plan.articles];
     while (kept.length < config.maxArticles && queue.length) {
@@ -198,6 +209,7 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
             body = await writeArticle(item, { sectionName: sections[pickd.section], isLead });
           } catch (err) {
             if (err instanceof AiUnavailableError) aiOn = false;
+            writerProblem = err.message;
             log(`  writer failed for "${item.title}": ${err.message}`);
           }
         }
@@ -236,11 +248,18 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
       },
     }));
     articles.sort((a, b) => Number(b.lead) - Number(a.lead));
+    // The writers can fail after the editor has succeeded: no credit left, or Claude is overloaded.
+    const byClaude = (list) => list.filter((a) => a.aiWritten).length;
+    if (previous && wantAi && writerProblem && byClaude(articles) < Math.max(1, byClaude(previous.articles) / 2)) return await keepPrevious(`Too few stories could be written (${writerProblem})`);
+    if (wantAi && writerProblem && !byClaude(articles)) notes.push(`${writerProblem}. This edition was printed as raw wire copy.`);
 
     const briefs = plan.briefs.map(({ index, blurb }) => {
       const c = candidates[index];
       return { blurb, title: c.title, url: c.link, source: c.sourceName, sourceHomepage: c.sourceHomepage, section: c.sectionHint };
     });
+
+    // Stories an earlier print of the same day carried stay readable under their old addresses.
+    const retired = previous ? [...new Map(prepareEdition(previous).articles.concat(previous.retired || []).reverse().map(({ path, ...a }) => [a.slug, a])).values()].reverse() : []; // one per address, the latest print wins
 
     const priorIssues = (await listEditions()).map((e) => e.date).filter((d) => d !== date);
     const edition = {
@@ -254,6 +273,7 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
       omen: plan.omen,
       sections,
       articles,
+      ...(retired.length ? { retired } : {}),
       briefs,
       notes,
       sourceReport: report.sort((a, b) => a.name.localeCompare(b.name)),
@@ -262,11 +282,11 @@ async function printEdition({ date = localDate(), force = false, dryRun = false,
     await saveEdition(edition);
     await setSeenForDate(date, [...articles.map((a) => a.original.url), ...briefs.map((b) => b.url)]);
 
-    await saveStatus({ running: false, lastRunAt: edition.generatedAt, lastRunOk: true, lastError: null, lastEdition: date });
+    await saveStatus({ running: false, lastRunAt: edition.generatedAt, lastRunOk: true, lastError: notes[0] || null, lastEdition: date, aiRejectedKey: wantAi && !aiOn ? apiKeyId() : null, lastRunKey: apiKeyId() });
     log(`Printed ${articles.length} articles and ${briefs.length} briefs in ${edition.stats.durationSec}s` + (edition.ai.used ? ` (${usage.calls} Claude calls, ~$${edition.ai.estCostUsd}).` : '.'));
     return edition;
   } catch (err) {
-    if (!dryRun) await saveStatus({ running: false, lastRunAt: new Date().toISOString(), lastRunOk: false, lastError: err.message }).catch(() => {});
+    if (!dryRun) await saveStatus({ running: false, lastRunAt: new Date().toISOString(), lastRunOk: false, lastError: err.message, lastRunKey: apiKeyId() }).catch(() => {});
     log(`Edition failed: ${err.message}`);
     throw err;
   }

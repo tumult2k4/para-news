@@ -49,16 +49,6 @@ app.use((req, res, next) => {
   res.redirect(301, target + req.originalUrl);
 });
 
-// TEMPORARY (removed right after use): shows a caller their own request, to learn what the CDN forwards.
-app.get('/diag-fa9fc546c66b3fb99c315cd6', async (req, res) => {
-  const dns = await import('node:dns/promises'); const os = await import('node:os');
-  const t = (p) => Promise.race([p, new Promise((r, j) => setTimeout(() => j(new Error('timeout')), 4000))]).catch((e) => String(e.code || e.message));
-  const [asn, name, rdns, fwd, ranges] = await Promise.all([
-    t(dns.resolveTxt('0.8.8.8.origin.asn.cymru.com')), t(dns.resolveTxt('AS15169.asn.cymru.com')), t(dns.reverse('66.249.66.1')), t(dns.resolve4('crawl-66-249-66-1.googlebot.com')),
-    t(fetch('https://openai.com/gptbot.json').then((r) => r.status)),
-  ]);
-  res.set('Cache-Control', 'private, no-store').json({ raw: req.rawHeaders, remote: req.socket.remoteAddress, http: req.httpVersion, pid: process.pid, up: process.uptime(), node: process.version, argv: process.argv.slice(0, 3), rss: process.memoryUsage().rss, mem: os.totalmem(), cpus: os.cpus().length, dns: { asn, name, rdns, fwd }, ranges, tz: Intl.DateTimeFormat().resolvedOptions().timeZone, dbHost: (config.db?.host || '').replace(/\d+\.\d+/, 'x.x'), site: config.siteUrl });
-});
 app.use('/admin', createAdminRouter(scheduler));
 app.use(express.static(path.join(ROOT, 'public'), { index: false, maxAge: '1d' }));
 app.use(createSiteRouter());
